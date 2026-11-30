@@ -21,11 +21,11 @@ const DEFAULT_DEMO_POLICY = 'Arrive 15 minutes before your slot to set up. Confi
 const DEFAULT_CANCELLATION_POLICY = 'Cancel at least 72 hours before your demo for a refund. Inside 72 hours the fee is not refunded, because the store has usually already ordered product for you. Please cancel as early as you can, ideally a week ahead. Reschedules are welcome anytime.';
 // Wave 7: include Demohub TOS in agreement scope (and hash) so brand explicitly
 // agrees to platform terms each time the conduct contract is signed.
-export const DEMOHUB_TOS_VERSION = '2026-06-29';   // also recorded on a booker's membership at acceptance (0101)
+export const DEMOHUB_TOS_VERSION = '2026-11-21';   // also recorded on a booker's membership at acceptance (0101)
 // sha256 of the visible text of terms/index.html at this version (tools/terms-digest.mjs; tests/terms_digest.test.mjs
 // recomputes it, so a change to the terms text cannot ship without bumping the version and this digest together).
 // Recorded next to the version on a booker's membership (0102) so the acceptance names the content accepted.
-export const DEMOHUB_TOS_DIGEST = 'ae1e4cb4dd06bfd203a3288210632cea119fc53c6d2019c0fe00607a54b82b0b';
+export const DEMOHUB_TOS_DIGEST = 'cdec8b385dea44aecae72415cf127543dc83a046ecbd64a9114efebdac2fc7c0';
 // EXEMPT: this URL is stored on the signed brand_retailer_agreements record as evidence of what
 // the brand agreed to. Making it environment-relative would write a staging URL into a legal
 // record, and the terms a brand accepted are the ones published at the real address.
