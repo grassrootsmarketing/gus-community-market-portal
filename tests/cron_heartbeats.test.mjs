@@ -168,6 +168,7 @@ if (HOLDS_ON) {
   try {
     await clearRecentWorkerRows();
     await hbInsert('daily', 'succeeded');
+    await hbInsert('unpaid-sweep', 'succeeded');   // required since 0123: a rebuilt database has no row for it
     await hbInsert('refund-worker', 'succeeded');
 
     // Notification worker: flag ON -> required; missing heartbeat -> not ok.
@@ -345,6 +346,7 @@ try {
     const redacted = (summary) => { const s = JSON.stringify(summary || {}); return !/sk_test_harness|sk_live|whsec_|@fixture\.test/.test(s); };
     await hbInsert('daily', 'succeeded');   // a fresh daily so it cannot mask the worker's health
     // (notification-worker is not required while its flag is off — nothing to insert for it)
+    await hbInsert('unpaid-sweep', 'succeeded');   // required since 0123: a rebuilt database has no row for it
 
     // (a) claim succeeds, then the Stripe refund submit fails for the only item
     const w1 = await seedRefundWork('a');
@@ -427,6 +429,7 @@ try {
     await hbInsert('daily', 'succeeded');
     await hbInsert('refund-worker', 'succeeded', { ranAt: minutesAgo(120) });
     await hbInsert('notification-worker', 'failed', { ranAt: minutesAgo(120), extra: { error: 'stale failure while off' } });
+    await hbInsert('unpaid-sweep', 'succeeded');   // required since 0123: a rebuilt database has no row for it
     s = await status();
     ok('STALE (2h) refund-worker success -> ok:false', s.jobs['refund-worker'] && s.jobs['refund-worker'].ok === false, JSON.stringify(s.jobs['refund-worker']));
     ok('flag OFF: even a failed notification-worker row cannot degrade health (required:false -> ok:true)', s.jobs['notification-worker'] && s.jobs['notification-worker'].ok === true && s.jobs['notification-worker'].required === false, JSON.stringify(s.jobs['notification-worker']));
