@@ -30,8 +30,14 @@
 // Unknown provider outcome (Codex review of 3fc5c22, item 2). A handler's timeout bounds how long the HANDLER waited;
 // it does not show that the provider stopped working on the request, and a search that finds nothing does not show
 // that nothing will appear. So for a reservation with no session:
-//   a session for the group IS found -> it is settled with the provider (expired there, or it blocks if complete); a
-//                                       key maps to one session, so that settles the reservation
+//   a session for the group IS found -> it is settled with the provider (expired there, or it blocks if complete).
+//                                       That alone ends nothing (Codex review of fc74a92): sessions name the GROUP,
+//                                       and a group can hold earlier attempts, so an expired session may be an earlier
+//                                       attempt's. The reservation is ended from a session only when the database
+//                                       attributes that session to THIS reservation (fail_reservation_by_session,
+//                                       0128): not recorded on another attempt, carrying this reservation's stored
+//                                       deadline, created after it, and no other unresolved attempt could own it.
+//                                       A session it cannot attribute is treated as if none had been found
 //   none is found                    -> the reservation stays blocked until the provider-side deadline carried by its
 //                                       stored request (expires_at, 0127) plus a margin has passed. After that instant
 //                                       the provider can neither take a payment for it nor create it. The database
@@ -104,8 +110,9 @@ async function findGroupSessions(gid, sinceSec) {
     const q = `checkout/sessions?limit=100&created[gte]=${Math.floor(sinceSec)}` + (after ? `&starting_after=${encodeURIComponent(after)}` : '');
     const r = await stripeCall('GET', q);
     if (!r.ok || !Array.isArray(r.json.data)) return null;
-    for (const s of r.json.data) if (s && s.metadata && String(s.metadata.payment_group_id || '') === String(gid)) found.push(s.id);
-    if (!r.json.has_more) return found;
+    for (const s of r.json.data) if (s && s.metadata && String(s.metadata.payment_group_id || '') === String(gid)) found.push({ id: s.id, created: Number(s.created) || null, expires_at: Number(s.expires_at) || null });
+    if (r.json.has_more === false) return found;
+    if (r.json.has_more !== true) return null;   // a page that does not say whether more follow is unknown, never "the last"
     after = r.json.data.length ? r.json.data[r.json.data.length - 1].id : null;
     if (!after) return null;
   }
@@ -135,19 +142,23 @@ async function expireGroupInner(gid, pNow) {
     if (!Number.isFinite(since)) return 'blocked_provider_unknown';
     const sessions = await findGroupSessions(gid, since / 1000 - 300);
     if (sessions === null) return 'blocked_provider_unknown';
-    let recorded = null;
-    for (const sid of sessions) {
-      const st = await settleSession(sid);
+    for (const s of sessions) {
+      const st = await settleSession(s.id);
       if (st === 'complete') return 'blocked_unbound_session_complete';   // the verified payment path opens its unknown_session case
       if (st !== 'expired') return 'blocked_provider_unknown';
-      recorded = recorded || sid;
     }
-    if (recorded) {
-      // the session of this reservation exists and is expired on the provider: the outcome is known
-      const failed = one(await rpc('fail_payment_attempt', { p_attempt_id: live.attempt_id, p_session_id: recorded, p_error: 'unpaid_expired:session_expired' }));
-      if (failed.outcome !== 'failed') return 'blocked_attempt_moved';   // another path moved it first; the next tick re-reads
-    } else {
-      // nothing found: NOT evidence. Only the provider-side deadline of the stored request ends this reservation.
+    // Every session of the group is expired on the provider. That is not yet an outcome for THIS reservation: only a
+    // session the database attributes to it ends it. Sessions of earlier attempts, and any it cannot attribute, are
+    // refused there and change nothing.
+    const iso = (sec) => (sec ? new Date(sec * 1000).toISOString() : null);
+    let ended = false;
+    for (const s of sessions) {
+      const failed = one(await rpc('fail_reservation_by_session', { p_attempt_id: live.attempt_id, p_session_id: s.id, p_session_created: iso(s.created), p_session_expires_at: iso(s.expires_at) }));
+      if (failed.outcome === 'failed') { ended = true; break; }
+      if (failed.outcome === 'not_reserved' || failed.outcome === 'no_attempt') return 'blocked_attempt_moved';   // another path moved it first; the next tick re-reads
+    }
+    if (!ended) {
+      // nothing found that belongs to this reservation: NOT evidence. Only the provider-side deadline of the stored request ends this reservation.
       if (!live.provider_expires_at) return { r: 'blocked_unresolved_reservation', wait: null };
       if (live.provider_window_closed !== true) return { r: 'blocked_provider_window', wait: Math.max(60, Number(live.seconds_to_provider_window_close) || 300) };
       const failed = one(await rpc('fail_unresolved_reservation', { p_attempt_id: live.attempt_id, p_now: pNow }));

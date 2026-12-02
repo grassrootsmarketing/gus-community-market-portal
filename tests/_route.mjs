@@ -178,7 +178,7 @@ export function installSpy() {
           }
         }
         let total = 0; for (const [k, v] of Object.entries(form)) if (/^line_items\[\d+\]\[price_data\]\[unit_amount\]$/.test(k)) total += Number(v) * Number(form[k.replace('[price_data][unit_amount]', '[quantity]')] || 1);
-        const created = { id: 'cs_test_' + Math.random().toString(36).slice(2, 10), object: 'checkout.session', status: 'open', payment_status: 'unpaid', mode: 'payment', amount_total: total || null, payment_intent: null, url: 'https://checkout.stripe.test/' + Math.random().toString(36).slice(2, 8), expires_at: form.expires_at !== undefined ? Number(form.expires_at) : null, metadata: Object.fromEntries(Object.entries(form).filter(([k]) => k.startsWith('metadata[')).map(([k, v]) => [k.slice(9, -1), v])) };
+        const created = { id: 'cs_test_' + Math.random().toString(36).slice(2, 10), object: 'checkout.session', created: Math.floor((Date.now() + clock.offsetMs) / 1000), status: 'open', payment_status: 'unpaid', mode: 'payment', amount_total: total || null, payment_intent: null, url: 'https://checkout.stripe.test/' + Math.random().toString(36).slice(2, 8), expires_at: form.expires_at !== undefined ? Number(form.expires_at) : null, metadata: Object.fromEntries(Object.entries(form).filter(([k]) => k.startsWith('metadata[')).map(([k, v]) => [k.slice(9, -1), v])) };
         sessions.set(created.id, created);
         if (key) { sessionsByKey.set(key, JSON.stringify(created)); requestsByKey.set(key, String(opts.body || '')); }
         return jsonRes(JSON.parse(JSON.stringify(created)));

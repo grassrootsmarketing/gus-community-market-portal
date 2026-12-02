@@ -241,9 +241,13 @@ try {
   }
   {
     // an unbound session exists on the provider for the group (created, never registered)
-    const r = await reservedGroup(K);
-    const made = await (await fetch('https://api.stripe.com/v1/checkout/sessions', { method: 'POST', headers: { 'Idempotency-Key': 'co-' + r.gid + '-' + r.attempt }, body: new URLSearchParams({ 'metadata[payment_group_id]': r.gid, 'line_items[0][price_data][unit_amount]': '15000', 'line_items[0][quantity]': '1' }).toString() })).json();
+    const r = { b: await bookAs(A.cookie, K) };
+    r.gid = (await c1.query(claimSql, [A.id, K.id, [r.b], !K.connected, K.connected ? ACCT : null, false])).rows[0].payment_group_id;
+    const expSec = Math.floor(Date.now() / 1000) + 3600;
+    const body4c = new URLSearchParams({ 'metadata[payment_group_id]': r.gid, 'line_items[0][price_data][unit_amount]': '15000', 'line_items[0][quantity]': '1', expires_at: String(expSec) }).toString();
+    r.attempt = val(await rpc('reserve_payment_attempt', { p_group_id: r.gid, p_hash: 'h-' + uniq('h'), p_schema: 1, p_request: body4c, p_expires_at: new Date(expSec * 1000).toISOString() })).attempt_id;
     await db(`payment_attempts?id=eq.${r.attempt}`, { method: 'PATCH', body: JSON.stringify({ reserved_at: new Date(Date.now() - 40 * 60 * 1000).toISOString() }) });
+    const made = await (await fetch('https://api.stripe.com/v1/checkout/sessions', { method: 'POST', headers: { 'Idempotency-Key': 'co-' + r.gid + '-' + r.attempt }, body: body4c })).json();
     await pastDeadline(r.b);
     await sweepUntil(async () => (await stateOf(r.b)).status === 'expired');
     const at = await attemptsOf(r.gid);

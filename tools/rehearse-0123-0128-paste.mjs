@@ -1,9 +1,9 @@
-// tools/rehearse-0123-0127-paste.mjs (2026-11-22, Codex reviews of 9891aba and 3fc5c22): the PRODUCTION-SHAPED guarded
-// paste for 0123 to 0127 rehearsed on the disposable database chain_parity_check inside demohub-rebuild-check, with
+// tools/rehearse-0123-0128-paste.mjs (2026-12-01, Codex reviews of 9891aba, 3fc5c22 and fc74a92): the PRODUCTION-SHAPED guarded
+// paste for 0123 to 0128 rehearsed on the disposable database chain_parity_check inside demohub-rebuild-check, with
 // ACTIVE reservations made the way the build that is live today makes them, and the transition that follows.
 //   1. wrong environment: the chain is built to 0122 and identifies as staging: the production kit is refused
 //   2. missing predecessor: the chain is built only to 0121 and identifies as production: refused
-//   3. a failure in the LAST migration (0127) rolls all five back; an unpaid held booking within two hours of the
+//   3. a failure in the LAST migration (0128) rolls all six back; an unpaid held booking within two hours of the
 //      previous build's hold deadline makes the guard refuse the paste
 //   4. the paste applies over active reservations (an open attempt, a reservation with an unknown outcome, an unpaid
 //      hold, a nine-day-old unpaid booking, a paid booking): nothing is expired, nothing is deleted, everything unpaid
@@ -14,7 +14,7 @@
 //      reservation with an unknown outcome and no provider-side deadline is NEVER released; the loose bookings expire
 //      through the locked function; a payment that arrives still applies; nothing is deleted
 // Refuses any database other than chain_parity_check on demohub-rebuild-check. Nothing here touches public or production.
-// Usage: node tools/rehearse-0123-0127-paste.mjs <chain_parity_check url> <kit path>
+// Usage: node tools/rehearse-0123-0128-paste.mjs <chain_parity_check url> <kit path>
 import pg from 'pg';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -34,7 +34,7 @@ const state = async (c) => (await c.query(`select
   (select string_agg(version, ',' order by version) from supabase_migrations.schema_migrations where version >= '0121') as ledger,
   (select count(*)::int from information_schema.columns where table_schema = 'public' and column_name in ('unpaid_expires_at','unpaid_expiry_started_at','provider_request','create_lease_until','unpaid_expiry_next_check_at','provider_expires_at')) as new_columns,
   (select count(*)::int from pg_proc p join pg_namespace s on s.oid = p.pronamespace where s.nspname = 'public' and p.proname in ('unpaid_expiry_due','expire_unpaid_booking','begin_unpaid_group_expiry','finalize_unpaid_group_expiry','release_unpaid_held_booking','unpaid_expiry_blocked')) as new_fns,
-  (select string_agg(md5(pg_get_functiondef(p.oid)), ',' order by p.proname, p.oid) from pg_proc p join pg_namespace s on s.oid = p.pronamespace where s.nspname = 'public' and p.proname in ('checkout_claim_group','reserve_payment_attempt','register_payment_attempt','provision_verified_retailer')) as recreated_md5,
+  (select string_agg(md5(pg_get_functiondef(p.oid)), ',' order by p.proname, p.oid) from pg_proc p join pg_namespace s on s.oid = p.pronamespace where s.nspname = 'public' and p.proname in ('fail_payment_attempt','checkout_claim_group','reserve_payment_attempt','register_payment_attempt','provision_verified_retailer')) as recreated_md5,
   (select column_default from information_schema.columns where table_schema = 'public' and table_name = 'retailers' and column_name = 'cancellation_policy') as policy_default`)).rows[0];
 const counts = async (c) => (await c.query('select (select count(*)::int from bookings) as bookings, (select count(*)::int from payment_groups) as groups, (select count(*)::int from payment_allocations) as allocations, (select count(*)::int from payment_attempts) as attempts')).rows[0];
 
@@ -83,13 +83,13 @@ const eHold = await attempt(c, kit.paste);
 ok('the guard refuses the paste while an unpaid hold is within two hours of the previous build\'s hold deadline', !eHold.ok && /1 unpaid held booking\(s\) fall due for the previous build's hold sweep within two hours/.test(eHold.err), eHold.err || 'no error');
 ok('and nothing changed', JSON.stringify(await state(c)) === JSON.stringify(before));
 await c.query("update bookings set held_expires_at = now() + interval '20 hours' where id = $1", [C]);   // the hold is now well outside the interval
-// make a 0127 post-condition fail: an extra overload of a function the LAST migration counts
-await c.query('create function fail_unresolved_reservation(uuid) returns jsonb language sql as $f$ select null::jsonb $f$');
+// make a 0128 post-condition fail: an extra overload of a function the LAST migration counts
+await c.query('create function fail_reservation_by_session(uuid) returns jsonb language sql as $f$ select null::jsonb $f$');
 const eMid = await attempt(c, kit.paste);
 const after = await state(c);
-ok('the paste raises in 0127, the LAST of the five', !eMid.ok && /POST-CONDITION FAILED/.test(eMid.err) && /3 names/.test(eMid.err), eMid.err || 'no error');
+ok('the paste raises in 0128, the LAST of the six', !eMid.ok && /POST-CONDITION FAILED/.test(eMid.err) && /2 names/.test(eMid.err), eMid.err || 'no error');
 ok('and NOTHING changed: ledger, columns, new functions, the re-created functions, the column default and every row count are exactly as before', JSON.stringify(before) === JSON.stringify(after) && after.ledger === '0121,0122' && after.new_columns === 0 && after.new_fns === 0 && JSON.stringify(await counts(c)) === JSON.stringify(cBefore), JSON.stringify(after));
-await c.query('drop function fail_unresolved_reservation(uuid)');
+await c.query('drop function fail_reservation_by_session(uuid)');
 const settingsBefore = (await c.query('select demo_fee, advance_booking_days from settings where retailer_id = $1', [rid])).rows[0];
 const policyBefore = (await c.query('select cancellation_policy from retailers where id = $1', [rid])).rows[0].cancellation_policy;
 
@@ -98,7 +98,7 @@ const a = await attempt(c, kit.paste);
 ok('the production kit applies on the production-shaped database', a.ok, a.err || '');
 const v = a.ok ? (await c.query(kit.verify)).rows[0] : null;
 console.log('   verify row:', JSON.stringify(v));
-ok('verify: five recorded, eleven new columns, one function per name, every unpaid reservation has a deadline, none due within 23 hours, nothing being expired', v && v.result === 'OK 0123 0124 0125 0126 0127 RECORDED' && /0123,0124,0125,0126,0127$/.test(v.ledger_from_0121_expect_0127_last) && String(v.new_columns_expect_11) === '11' && String(v.functions_expect_13_one_each) === '13' && String(v.unpaid_reservations_now) === '4' && String(v.of_those_without_a_deadline_expect_0) === '0' && String(v.of_those_due_within_23_hours_expect_0) === '0' && String(v.groups_being_expired_expect_0) === '0' && String(v.reservations_open_now_they_keep_no_provider_deadline) === '1', JSON.stringify(v));
+ok('verify: six recorded, eleven new columns, one function per name, every unpaid reservation has a deadline, none due within 23 hours, nothing being expired', v && v.result === 'OK 0123 0124 0125 0126 0127 0128 RECORDED' && /0123,0124,0125,0126,0127,0128$/.test(v.ledger_from_0121_expect_0128_last) && String(v.new_columns_expect_11) === '11' && String(v.functions_expect_15_one_each) === '15' && String(v.unpaid_reservations_now) === '4' && String(v.of_those_without_a_deadline_expect_0) === '0' && String(v.of_those_due_within_23_hours_expect_0) === '0' && String(v.groups_being_expired_expect_0) === '0' && String(v.reservations_open_now_they_keep_no_provider_deadline) === '1', JSON.stringify(v));
 const rowsOf = async () => Object.fromEntries((await c.query('select id, status, payment_status, unpaid_expires_at, extract(epoch from (unpaid_expires_at - now()))::int as left from bookings where id = any($1::uuid[])', [[A, B, C, D, E]])).rows.map(r => [r.id, r]));
 let rows = await rowsOf();
 ok('nothing was expired or deleted by the paste: every booking keeps its status and every row count is unchanged', rows[A].status === 'pending_payment' && rows[B].status === 'pending_payment' && rows[C].status === 'held' && rows[D].status === 'pending_payment' && rows[E].status === 'confirmed' && JSON.stringify(await counts(c)) === JSON.stringify(cBefore), JSON.stringify(Object.values(rows).map(r => r.status)));
@@ -168,5 +168,5 @@ ok('a late payment for the released booking is not applied: a reconciliation cas
 const cAfter = await counts(c);
 ok('nothing was deleted through the whole transition: only rows were added', cAfter.bookings >= cBefore.bookings && cAfter.groups >= cBefore.groups && cAfter.allocations >= cBefore.allocations && cAfter.attempts >= cBefore.attempts && (await rowsOf())[E].status === 'confirmed', JSON.stringify({ cBefore, cAfter }));
 await c.end();
-console.log(`\nrehearsal 0123 to 0127: ${pass} passed, ${fail} failed`);
+console.log(`\nrehearsal 0123 to 0128: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
