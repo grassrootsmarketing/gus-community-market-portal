@@ -69,12 +69,16 @@ export default async function handler(req, res) {
     for (const b of due) {
       try {
         // covered brands are never expired by the sweep
-        let covered = false;
+        // A brand row that cannot be read is NOT evidence that the brand is uninsured: the hold is left alone, the run
+        // is reported as failed and the next tick reads again. (Until R1 an unpaid-only guard sat below this read; an
+        // authorized hold must never be released on a failed read.)
+        let brand = null;
         try {
           const br = await sb(`brands?id=eq.${encodeURIComponent(b.brand_id)}&select=default_coi_url,default_coi_expires,coi_verification_status`);
-          covered = coiCovered((Array.isArray(br) && br[0]) || {}, b.demo_date).covered;
-        } catch (_) { /* unreadable brand -> treat as not covered; the guard below still applies */ }
-        if (covered) { out.skipped_covered++; continue; }
+          brand = (Array.isArray(br) && br[0]) || null;
+        } catch (_) { brand = null; }
+        if (!brand) { out.errors++; noteError('brand_unreadable'); console.warn('sweep: brand unreadable for booking', b.id, 'hold left alone'); continue; }
+        if (coiCovered(brand, b.demo_date).covered) { out.skipped_covered++; continue; }
 
         if (b.payment_status === 'authorized' && b.payment_intent_id) {
           const r = await releaseHeldBooking(b, { target: 'expired', reason: 'hold_expired_24h', notify: true });

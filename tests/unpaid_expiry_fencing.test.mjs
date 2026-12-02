@@ -22,7 +22,7 @@ const TEST_REF = 'tileejdviuvijumjeplv';
 if (!SB || !KEY || !SB.includes(TEST_REF)) { console.log('  FAIL SB_URL / SB_KEY must name demohub-rebuild-check'); process.exit(1); }
 if (!DBURL || !DBURL.includes(TEST_REF)) { console.log('  FAIL SB_DB_URL must name demohub-rebuild-check'); process.exit(1); }
 for (const ref of ['dkgjvsstbgnhcfboqqnd', 'ecapmcyumpjjgjwuokyv', 'eubbgurdwqmwqduamwhn']) if (DBURL.includes(ref) || SB.includes(ref)) { console.log('  FAIL REFUSING: production or retired project'); process.exit(1); }
-const watchdog = setTimeout(() => { console.log('  FAIL watchdog: suite exceeded 14 minutes'); process.exit(1); }, 14 * 60 * 1000);
+const watchdog = setTimeout(() => { console.log('  FAIL watchdog: suite exceeded 22 minutes'); process.exit(1); }, 22 * 60 * 1000);
 
 const spy = installSpy();
 const H = { apikey: KEY, Authorization: 'Bearer ' + KEY, 'Content-Type': 'application/json', Prefer: 'return=representation' };
@@ -445,6 +445,103 @@ try {
     ok('K-4. a card authorization that still arrives on that open session is NOT applied to the cancelled booking; it is recorded for a person', after.status === 'cancelled' && after.payment_status === 'unpaid' && late.outcome !== 'applied' && late.outcome !== 'authorized', JSON.stringify(late).slice(0, 300));
     const us = await unpaidSweep();
     ok('K-5. the unpaid sweep does not touch the cancelled booking', us.statusCode === 200 && (await stateOf(h)).status === 'cancelled');
+  }
+  console.log('\nT. attribution: a session of an earlier attempt is not the outcome of the current reservation (Codex review of fc74a92)');
+  {
+    const providerDeadlinePassedT = async (attemptId) => { await c1.query('BEGIN'); await c1.query("SET LOCAL session_replication_role = 'replica'"); await c1.query("UPDATE payment_attempts SET provider_expires_at = now() - interval '10 minutes' WHERE id = $1", [attemptId]); await c1.query('COMMIT'); };
+    const reasonOf = async (gid) => (await groupOf(gid)).unpaid_expiry_blocked_reason;
+    const isoSec = (sec) => new Date(sec * 1000).toISOString();
+    // Attempt A gets a session, that session expires on the provider, and the brand comes back: the handler records A
+    // as expired and reserves attempt B, whose provider request times out. The outcome of B is unknown and its provider
+    // deadline is in the future. The expired session of A was created seconds before B was reserved: inside the search.
+    async function earlierSessionThenUnresolved(brand, store) {
+      const b = await book(brand, store);
+      const first = await checkout(brand, [b]);
+      const gid = first.body.payment_group_id, sidA = first.body.session_id;
+      spy.sessions.get(sidA).status = 'expired';
+      const held = {};
+      spy.faults.push({ url: 'api.stripe.com/v1/checkout/sessions', method: 'POST', once: true, before: async (u, opts) => { held.u = u; held.opts = { method: 'POST', headers: opts.headers, body: opts.body }; const e = new Error('The operation was aborted due to timeout'); e.name = 'TimeoutError'; throw e; } });
+      const second = await checkout(brand, [b]);
+      const at = await attemptsOf(gid);
+      return { b, gid, sidA, first, second, held, at, attemptA: at[0] && at[0].id, attemptB: at[1] && at[1].id };
+    }
+    const full = async (id) => (await db(`payment_attempts?id=eq.${id}&select=id,status,stripe_checkout_session_id,last_error,reserved_at,provider_expires_at`)).body[0];
+
+    const o = await earlierSessionThenUnresolved(A, C);
+    const b0 = await full(o.attemptB);
+    ok('T-0. the fixture: attempt A is expired with its session recorded, attempt B is reserved with no session and a provider deadline still in the future, and the session of A was created within five minutes before B', o.first.statusCode === 200 && o.second.statusCode === 502 && o.at.length === 2 && o.at[0].status === 'expired' && o.at[0].stripe_checkout_session_id === o.sidA && b0.status === 'reserved' && !b0.stripe_checkout_session_id && Date.parse(b0.provider_expires_at) > Date.now() + 20 * 60 * 1000 && spy.sessions.get(o.sidA).created * 1000 > Date.parse(b0.reserved_at) - 300000, o.first.statusCode + ' ' + o.second.statusCode + ' ' + JSON.stringify(o.at));
+    await pastDeadline(DUE, o.b);
+    const listsBefore = spy.calls.stripe.filter(c => /\/v1\/checkout\/sessions\?/.test(c.url)).length;
+    for (let i = 0; i < 4; i++) { await age(o.gid); await unpaidSweep(); }
+    const searched = spy.calls.stripe.filter(c => /\/v1\/checkout\/sessions\?/.test(c.url)).length > listsBefore;
+    const b1 = await full(o.attemptB), g1 = await groupOf(o.gid);
+    ok('T-1. the search returns only the expired session of A: B stays reserved, the group does not finalize, and the booking keeps its place', searched && b1.status === 'reserved' && !b1.stripe_checkout_session_id && !g1.unpaid_expired_at && g1.status !== 'failed' && (await stateOf(o.b)).status === 'pending_payment', JSON.stringify({ b: b1, g: g1, booking: await stateOf(o.b) }));
+    ok('T-2. the group waits for the provider deadline of B itself (blocked_provider_window), not for anything about A', g1.unpaid_expiry_blocked_reason === 'blocked_provider_window', String(g1.unpaid_expiry_blocked_reason));
+    const sA = spy.sessions.get(o.sidA);
+    const viaOld = val(await rpc('fail_payment_attempt', { p_attempt_id: o.attemptB, p_session_id: o.sidA, p_error: 'x' }));
+    const viaNew = val(await rpc('fail_reservation_by_session', { p_attempt_id: o.attemptB, p_session_id: o.sidA, p_session_created: isoSec(sA.created || 0), p_session_expires_at: sA.expires_at ? isoSec(sA.expires_at) : null }));
+    ok('T-3. the database itself refuses a session recorded on another attempt, through both functions, and B is untouched', viaOld.outcome === 'session_of_other_attempt' && viaNew.outcome === 'session_of_other_attempt' && (await full(o.attemptB)).status === 'reserved', JSON.stringify({ viaOld, viaNew }));
+    const exp = Date.parse(b0.provider_expires_at);
+    const early = val(await rpc('fail_reservation_by_session', { p_attempt_id: o.attemptB, p_session_id: 'cs_test_unrecorded_' + uniq('s'), p_session_created: new Date(Date.parse(b0.reserved_at) - 60000).toISOString(), p_session_expires_at: new Date(exp).toISOString() }));
+    const wrongDeadline = val(await rpc('fail_reservation_by_session', { p_attempt_id: o.attemptB, p_session_id: 'cs_test_unrecorded_' + uniq('s'), p_session_created: new Date().toISOString(), p_session_expires_at: new Date(exp + 120000).toISOString() }));
+    ok('T-4. an unrecorded session is refused when it was created before B was reserved, or does not carry the deadline of the stored request of B', early.outcome === 'session_predates_reservation' && wrongDeadline.outcome === 'session_deadline_mismatch' && (await full(o.attemptB)).status === 'reserved', JSON.stringify({ early, wrongDeadline }));
+    await age(o.gid);
+    const [w1, w2] = await Promise.all([unpaidSweep(), unpaidSweep()]);
+    for (let i = 0; i < 3; i++) { await age(o.gid); await unpaidSweep(); }
+    ok('T-5. two workers at once and three more ticks: no error, the same safe result (B reserved, booking kept, nothing finalized)', w1.statusCode === 200 && w2.statusCode === 200 && (await full(o.attemptB)).status === 'reserved' && (await stateOf(o.b)).status === 'pending_payment' && !(await groupOf(o.gid)).unpaid_expired_at && (await attemptsOf(o.gid)).length === 2, JSON.stringify({ w1: w1.body && w1.body.errors, w2: w2.body && w2.body.errors }));
+    // the session of B itself now appears, open: the provider finished the request late
+    const late = await (await fetch(o.held.u, o.held.opts)).json();
+    ok('T-6. the session of B itself appears, open, from the stored request and key of B', !!late.id && late.id !== o.sidA && spy.sessions.get(late.id).status === 'open' && (await stateOf(o.b)).status === 'pending_payment', JSON.stringify(late).slice(0, 160));
+    const done = await sweepAged(o.gid, async () => (await stateOf(o.b)).status === 'expired');
+    const atEnd = await attemptsOf(o.gid);
+    ok('T-7. a correctly attributed session still permits normal cleanup: the session of B is expired on the provider, recorded on B (not the one of A), and only then is the booking released', done && spy.sessions.get(late.id).status === 'expired' && atEnd.length === 2 && atEnd[1].status === 'failed' && atEnd[1].stripe_checkout_session_id === late.id && atEnd[0].stripe_checkout_session_id === o.sidA && (await groupOf(o.gid)).status === 'failed', JSON.stringify(atEnd));
+
+    // the session of B appears and is PAID
+    const p = await earlierSessionThenUnresolved(A, C);
+    await pastDeadline(DUE, p.b);
+    for (let i = 0; i < 2; i++) { await age(p.gid); await unpaidSweep(); }
+    const paid = await (await fetch(p.held.u, p.held.opts)).json();
+    Object.assign(spy.sessions.get(paid.id), { status: 'complete', payment_status: 'paid' });
+    for (let i = 0; i < 3; i++) { await age(p.gid); await unpaidSweep(); }
+    ok('T-8. the session of B appears complete: the group blocks for a person, B stays reserved, the booking is kept', (await full(p.attemptB)).status === 'reserved' && (await stateOf(p.b)).status === 'pending_payment' && !(await groupOf(p.gid)).unpaid_expired_at && (await reasonOf(p.gid)) === 'blocked_unbound_session_complete', JSON.stringify(await groupOf(p.gid)));
+
+    // nothing of B ever appears: only the provider deadline of B ends it, and the session of A is never written on it
+    const q = await earlierSessionThenUnresolved(A, C);
+    await pastDeadline(DUE, q.b);
+    for (let i = 0; i < 2; i++) { await age(q.gid); await unpaidSweep(); }
+    const stillHeld = (await full(q.attemptB)).status === 'reserved' && (await stateOf(q.b)).status === 'pending_payment';
+    await providerDeadlinePassedT(q.attemptB);
+    const doneQ = await sweepAged(q.gid, async () => (await stateOf(q.b)).status === 'expired');
+    const bq = await full(q.attemptB);
+    ok('T-9. nothing of B appears: it is held until the provider deadline of B has passed, then failed for that reason, with no session written on it', stillHeld && doneQ && bq.status === 'failed' && /provider_deadline_passed/.test(bq.last_error || '') && !bq.stripe_checkout_session_id, JSON.stringify(bq));
+
+    // a legacy reservation (no stored request, no provider deadline) in a group with an earlier expired session
+    const lb = await book(A, C);
+    const lfirst = await checkout(A, [lb]);
+    const lgid = lfirst.body.payment_group_id, lsid = lfirst.body.session_id;
+    spy.sessions.get(lsid).status = 'expired';
+    await rpc('expire_payment_attempt', { p_session_id: lsid });
+    const hashA = (await db(`payment_attempts?payment_group_id=eq.${lgid}&select=canonical_request_hash`)).body[0].canonical_request_hash;
+    const lrv = val(await rpc('reserve_payment_attempt', { p_group_id: lgid, p_hash: hashA, p_schema: 1 }));
+    // and an unrecorded expired session that names the group, created after the legacy reservation
+    const stray = { id: 'cs_test_stray_' + uniq('s').replace(/[^a-z0-9]/gi, ''), object: 'checkout.session', created: Math.floor(Date.now() / 1000) + 2, status: 'expired', payment_status: 'unpaid', expires_at: null, metadata: { payment_group_id: lgid } };
+    spy.sessions.set(stray.id, stray);
+    await pastDeadline(DUE, lb);
+    for (let i = 0; i < 5; i++) { await age(lgid); await unpaidSweep(); }
+    const lat = await full(lrv.attempt_id);
+    const direct = val(await rpc('fail_reservation_by_session', { p_attempt_id: lrv.attempt_id, p_session_id: stray.id, p_session_created: isoSec(stray.created), p_session_expires_at: null }));
+    ok('T-10. a legacy reservation with no provider deadline: neither the expired session of the earlier attempt nor an unrecorded expired session of the group clears it; it stays blocked for a person', !!lrv.attempt_id && lat.status === 'reserved' && !lat.stripe_checkout_session_id && (await stateOf(lb)).status === 'pending_payment' && !(await groupOf(lgid)).unpaid_expired_at && (await reasonOf(lgid)) === 'blocked_unresolved_reservation' && direct.outcome === 'unattributable_no_deadline', JSON.stringify({ lat, direct, reason: await reasonOf(lgid) }));
+    spy.sessions.delete(stray.id);
+    await db(`payment_groups?id=eq.${lgid}`, { method: 'PATCH', body: JSON.stringify({ unpaid_expiry_blocked_since: new Date().toISOString() }) });
+
+    // another attempt of the group whose own outcome was never learned could own the session: refused as ambiguous
+    const m = await earlierSessionThenUnresolved(A, C);
+    await c1.query('BEGIN'); await c1.query("SET LOCAL session_replication_role = 'replica'");
+    await c1.query("UPDATE payment_attempts SET stripe_checkout_session_id = NULL WHERE id = $1", [m.attemptA]);
+    await c1.query('COMMIT');
+    const mb = await full(m.attemptB);
+    const amb = val(await rpc('fail_reservation_by_session', { p_attempt_id: m.attemptB, p_session_id: 'cs_test_unrecorded_' + uniq('s'), p_session_created: new Date().toISOString(), p_session_expires_at: mb.provider_expires_at }));
+    ok('T-11. while another attempt of the group has no recorded session and its provider window could still have produced one, an unrecorded session is not attributed to B', amb.outcome === 'ambiguous_other_reservation' && (await full(m.attemptB)).status === 'reserved', JSON.stringify(amb));
   }
 } finally {
   clearTimeout(watchdog);
