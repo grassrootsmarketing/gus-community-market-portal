@@ -1410,7 +1410,7 @@ async function computeOwnerMetrics() {
     try { const r = await sbAll(q, { max: 100000 }); if (!r.complete) issues.push({ source: name, problem: 'partial', loaded: r.rows.length, total: r.total }); return r.rows; }
     catch (e) { console.error('owner metrics query failed:', name, e?.message); issues.push({ source: name, problem: 'unavailable' }); return []; }
   };
-  const [retailersAll, brands, demos, bookings, settings] = await Promise.all([
+  const [retailersAll, brands, demosAll, bookingsAll, settings] = await Promise.all([
     safeQuery('retailers', `retailers?select=id,name,slug,created_at,logo_url,billing_email,billing_tier,billing_status,stripe_subscription_id,verification_status,is_demo&order=id.asc`),
     safeQuery('brands', `brands?select=id,company_name,created_at,default_coi_url,is_verified,coi_verification_status,contact_name,email&order=id.asc`),
     safeQuery('demos', `demos?select=id,retailer_id,brand_id,demo_date,demo_fee,status,created_at&order=id.asc`),
@@ -1423,6 +1423,12 @@ async function computeOwnerMetrics() {
   // The '__owner__' row is the owner panel's session anchor, not a store (2026-10-26). It never counts, signs up,
   // pays or goes dormant; the Retailers tab already leaves it out, so the headline must too.
   const retailers = retailersAll.filter(r => r.slug !== '__owner__');
+  // The sample store (is_demo) refills itself with made-up demos every night (api/seed-demo.js). Those are not
+  // business, so they stay out of every demo and booking count on the overview (2026-12-22). The store itself
+  // is still listed on the Retailers tab with its "demo" pill.
+  const demoStoreIds = new Set(retailers.filter(r => r.is_demo).map(r => r.id));
+  const demos = demosAll.filter(d => !demoStoreIds.has(d.retailer_id));
+  const bookings = bookingsAll.filter(b => !demoStoreIds.has(b.retailer_id));
   const now = new Date();
   const thisMonth = monthKey(now);
   const lastMonthDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
@@ -1500,7 +1506,7 @@ async function computeOwnerMetrics() {
     .slice(0, 20);
 
   const brandsWithoutCoi = brands.filter(b => !b.default_coi_url).slice(0, 25).map(b => ({ id: b.id, name: b.company_name, created_at: b.created_at }));
-  const dormantRetailers = retailers.filter(r => !activeRetailerIds.has(r.id)).slice(0, 25).map(r => ({ id: r.id, name: r.name, slug: r.slug, last_active: null }));
+  const dormantRetailers = retailers.filter(r => !r.is_demo && !activeRetailerIds.has(r.id)).slice(0, 25).map(r => ({ id: r.id, name: r.name, slug: r.slug, last_active: null }));
   // "Inactive" measures when the brand last CREATED a booking (or a legacy demo record), not when a demo takes place.
   const brandLastDemo = Object.create(null);
   const noteActivity = (x) => { if (x.brand_id && x.created_at && (!brandLastDemo[x.brand_id] || x.created_at > brandLastDemo[x.brand_id])) brandLastDemo[x.brand_id] = x.created_at; };
@@ -1693,15 +1699,19 @@ async function handleOwnerAction(action, req, res, body) {
     const from = String(body.from), to = String(body.to);
     let bk, rt, vn;
     try {
-      [bk, rt, vn] = await Promise.all([
-        sbAll(`bookings?demo_date=gte.${from}&demo_date=lte.${to}${rid ? '&retailer_id=eq.' + encodeURIComponent(rid) : ''}&status=in.(pending,confirmed,held,pending_payment,completed)&select=id,retailer_id,venue_id,brand_id,brand_name,demo_date,demo_time,duration_hours,status,payment_status,product,needs_electricity,product_skus,notes,contact_name&order=demo_date.asc,id.asc`, { max: 5000 }),
-        sbAll('retailers?select=id,name,slug,timezone&order=name.asc,id.asc', { max: 5000 }),
+      // Retailers first: "All retailers" leaves the sample store (is_demo) out, so its made-up demos never sit
+      // beside real ones (2026-12-22). Picking the sample store by name in the dropdown still shows it.
+      rt = await sbAll('retailers?select=id,name,slug,timezone,is_demo&order=name.asc,id.asc', { max: 5000 });
+      const demoIds = rt.rows.filter(r => r.is_demo && isUuid(r.id)).map(r => r.id);
+      const scope = rid ? '&retailer_id=eq.' + encodeURIComponent(rid) : (demoIds.length ? '&retailer_id=not.in.(' + demoIds.join(',') + ')' : '');
+      [bk, vn] = await Promise.all([
+        sbAll(`bookings?demo_date=gte.${from}&demo_date=lte.${to}${scope}&status=in.(pending,confirmed,held,pending_payment,completed)&select=id,retailer_id,venue_id,brand_id,brand_name,demo_date,demo_time,duration_hours,status,payment_status,product,needs_electricity,product_skus,notes,contact_name&order=demo_date.asc,id.asc`, { max: 5000 }),
         sbAll('venues?select=id,name,retailer_id&order=id.asc', { max: 20000 }),
       ]);
     } catch (e) { console.error('owner-calendar read failed:', e?.message); return res.status(503).json({ error: 'calendar_unavailable', retry: true }); }
     const rm = new Map(rt.rows.map(r => [r.id, r])), vm = new Map(vn.rows.map(x => [x.id, x]));
     return res.status(200).json({ ok: true, from, to,
-      retailers: rt.rows.filter(r => r.slug !== '__owner__').map(r => ({ id: r.id, name: r.name, slug: r.slug, timezone: r.timezone || null })),
+      retailers: rt.rows.filter(r => r.slug !== '__owner__').map(r => ({ id: r.id, name: r.name, slug: r.slug, timezone: r.timezone || null, is_demo: !!r.is_demo })),
       bookings: bk.rows.map(b => { const r = rm.get(b.retailer_id) || {}; return { id: b.id, date: b.demo_date, time: b.demo_time, hours: b.duration_hours, status: b.status, payment_status: b.payment_status, brand: b.brand_name || '', product: b.product || '', electricity: b.needs_electricity,
         // Event detail (2026-10-16): the items being sampled, the booking notes and the contact's name. Validated shape,
         // strings only, no email, no phone.

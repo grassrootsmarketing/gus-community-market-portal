@@ -1006,7 +1006,7 @@ async function renderOwnerCalendar() {
   const from = ymdOf(snap.y, snap.m, 1), to = ymdOf(snap.y, snap.m, last.getDate());
   if (!pane.dataset.wired) { pane.dataset.wired = '1'; pane.addEventListener('click', (e) => { const b = e.target.closest('[data-cal]'); if (!b) return; const a = b.dataset.cal; if (a === 'prev') { ocal.m--; if (ocal.m < 0) { ocal.m = 11; ocal.y--; } renderOwnerCalendar(); } else if (a === 'next') { ocal.m++; if (ocal.m > 11) { ocal.m = 0; ocal.y++; } renderOwnerCalendar(); } else if (a === 'today') { const t = new Date(); ocal.y = t.getFullYear(); ocal.m = t.getMonth(); renderOwnerCalendar(); } else if (a === 'retry') { renderOwnerCalendar(); } else if (a === 'ev') { showOcalDetail(b.dataset.id); } }); pane.addEventListener('change', (e) => { if (e.target && e.target.id === 'ocalRetailer') { ocal.retailer = e.target.value; renderOwnerCalendar(); } }); }
   const monthLabel = first.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-  const intro = '<h2>Demo calendar</h2><div class="sub">Every retailer\'s bookings, read-only. Times are each store\'s local time. Confirmed green, awaiting store review amber, on hold or awaiting payment grey, completed dark.</div>';
+  const intro = '<h2>Demo calendar</h2><div class="sub">Every retailer\'s bookings, read-only. The sample store is left out unless you pick it from the list. Times are each store\'s local time. Confirmed green, awaiting store review amber, on hold or awaiting payment grey, completed dark.</div>';
   pane.innerHTML = '<div class="card">' + intro + '<div class="sub">Loading ' + monthLabel + '…</div></div>';
   let d;
   try { d = await ownerPost('owner-calendar', { from, to, retailer_id: snap.retailer || undefined }); }
@@ -1020,7 +1020,7 @@ async function renderOwnerCalendar() {
   const todayYmd = ymdOf(new Date().getFullYear(), new Date().getMonth(), new Date().getDate());
   let cells = ''; for (let i = 0; i < first.getDay(); i++) cells += '<div class="ocal-day other"></div>';
   for (let day = 1; day <= last.getDate(); day++) { const k = ymdOf(snap.y, snap.m, day); const evs = (byDay[k] || []); cells += '<div class="ocal-day' + (k === todayYmd ? ' today' : '') + '"><div class="n">' + day + '</div>' + evs.map(b => '<button class="ocal-ev ' + escapeHtml(b.status) + '" data-cal="ev" data-id="' + escapeHtml(b.id) + '" title="' + escapeHtml(b.status) + '">' + escapeHtml(b.time || '') + ' · ' + escapeHtml(b.retailer) + '<br>' + escapeHtml(b.brand || 'Unnamed brand') + '</button>').join('') + '</div>'; }
-  const sel = '<select id="ocalRetailer"><option value="">All retailers</option>' + d.retailers.map(r => '<option value="' + escapeHtml(r.id) + '"' + (r.id === snap.retailer ? ' selected' : '') + '>' + escapeHtml(r.name) + '</option>').join('') + '</select>';
+  const sel = '<select id="ocalRetailer"><option value="">All retailers</option>' + d.retailers.map(r => '<option value="' + escapeHtml(r.id) + '"' + (r.id === snap.retailer ? ' selected' : '') + '>' + escapeHtml(r.name) + (r.is_demo ? ' (sample store)' : '') + '</option>').join('') + '</select>';
   const counts = d.bookings.reduce((a, b) => { a[b.status] = (a[b.status] || 0) + 1; return a; }, Object.create(null));
   const cmp = d.complete || {};
   const partial = d.capped ? ' · showing ' + d.bookings.length + ' of ' + Number(d.total) + ' (partial)' : '';
