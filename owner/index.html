@@ -1705,7 +1705,10 @@ async function viewCoiDoc(id) {
       if (msg) { msg.style.color = '#8a1c1c'; msg.textContent = j.message || j.error || ('Could not open (' + r.status + ')'); }
       return;
     }
-    window.open(j.url, '_blank', 'noopener');
+    // Shown inside the panel (owner/coi-viewer.js), not in the browser's own PDF tab: that tab blanks the typed
+    // values of some fillable certificates. If the viewer script did not load, fall back to the old new tab.
+    if (typeof window.showCoiViewer === 'function') window.showCoiViewer(j.url);
+    else window.open(j.url, '_blank', 'noopener');
     if (msg) msg.textContent = '';
     // j.url is intentionally not retained anywhere.
   } catch (_) {
@@ -1777,5 +1780,6 @@ async function decideCoi(id, decision) {
 
 </script>
 
+<script src="/owner/coi-viewer.js?v=1"></script>
 </body>
 </html>
