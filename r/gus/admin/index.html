@@ -861,10 +861,13 @@
                             <span class="month-label" id="bigCalMonthLabel"></span>
                             <button onclick="bigCalNext()" aria-label="Next month">&rsaquo;</button>
                             <button class="today-btn" onclick="bigCalToday()">Today</button>
+                            <button class="today-btn" id="bigCalCollapseBtn" type="button" onclick="toggleBigCalCollapsed()" aria-expanded="true" aria-controls="bigCalBody">Hide calendar</button>
                         </div>
                     </div>
+                    <div id="bigCalBody">
                     <div class="big-cal-legend" id="bigCalLegend"></div>
                     <div class="big-cal-grid" id="bigCalGrid"></div>
+                    </div>
                 </div>
                 <div class="chart-card" id="trendCard">
                     <div style="display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:8px; margin-bottom:4px;">
@@ -6796,6 +6799,23 @@ function escapeHtml(s) {
                 isSample: true,
             };
         }
+        // ===== Dashboard calendar: hide or show, remembered on this device per store =====
+        function _bigCalCollapseKey() { return 'demohub_cal_hidden_' + (window.RETAILER_SLUG || ''); }
+        function applyBigCalCollapsed() {
+            let hidden = false;
+            try { hidden = localStorage.getItem(_bigCalCollapseKey()) === '1'; } catch (_) {}
+            const body = document.getElementById('bigCalBody'), btn = document.getElementById('bigCalCollapseBtn');
+            const card = document.getElementById('calendarSection');
+            if (body) body.style.display = hidden ? 'none' : '';
+            if (card) { const head = card.querySelector('.big-cal-head'); if (head) { head.style.marginBottom = hidden ? '0' : ''; head.style.paddingBottom = hidden ? '0' : ''; head.style.borderBottom = hidden ? 'none' : ''; } }
+            if (btn) { btn.textContent = hidden ? 'Show calendar' : 'Hide calendar'; btn.setAttribute('aria-expanded', hidden ? 'false' : 'true'); }
+        }
+        function toggleBigCalCollapsed() {
+            try { localStorage.setItem(_bigCalCollapseKey(), localStorage.getItem(_bigCalCollapseKey()) === '1' ? '0' : '1'); } catch (_) {}
+            applyBigCalCollapsed();
+        }
+        document.addEventListener('DOMContentLoaded', applyBigCalCollapsed);
+
         // ===== Stats =====
         function updateStats() {
             const now = new Date();
@@ -6884,15 +6904,6 @@ function escapeHtml(s) {
         function renderMonthlyChart() {
             const canvas = document.getElementById('demosMonthlyChart');
             if (!canvas) return;
-            // Chart.js is loaded lazily. If it's not here yet, kick off the load and
-            // re-render when it arrives, the rest of the page is already interactive.
-            if (!window.Chart) {
-                ensureChartJs().then(renderMonthlyChart).catch(() => {
-                    const wrap = canvas.closest('.chart-wrap');
-                    if (wrap) wrap.innerHTML = '<div style="display:flex; align-items:center; justify-content:center; height:100%; min-height:180px; padding:24px; text-align:center; color: var(--ink-700); font-size:0.85rem; line-height:1.5;">Chart unavailable. Check your network connection.</div>';
-                });
-                return;
-            }
             const now = new Date();
             const nowK = now.getFullYear() * 12 + now.getMonth();
             const counts = _monthCounts();
@@ -6918,6 +6929,15 @@ function escapeHtml(s) {
                 if (summary) summary.innerHTML = '';
                 if (legend) legend.innerHTML = '';
                 if (note) note.textContent = '';
+                return;
+            }
+            // Chart.js is loaded lazily. If it's not here yet, kick off the load and
+            // re-render when it arrives, the rest of the page is already interactive.
+            if (!window.Chart) {
+                ensureChartJs().then(renderMonthlyChart).catch(() => {
+                    const wrap = canvas.closest('.chart-wrap');
+                    if (wrap) wrap.innerHTML = '<div style="display:flex; align-items:center; justify-content:center; height:100%; min-height:180px; padding:24px; text-align:center; color: var(--ink-700); font-size:0.85rem; line-height:1.5;">Chart unavailable. Check your network connection.</div>';
+                });
                 return;
             }
             if (fallback) fallback.style.display = 'none';
