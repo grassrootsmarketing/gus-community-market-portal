@@ -843,7 +843,7 @@
                 <!-- Pending Bookings Inbox -->
                 <div class="table-card" id="pendingBookingsCard" style="margin-bottom: 24px; display:none;">
                     <div class="table-toolbar">
-                        <h3 class="table-title">Pending Bookings <span id="pendingBookingsCount" style="font-weight:400; color:var(--clay-700); margin-left:6px;"></span></h3>
+                        <h3 class="table-title" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;"><span>Pending Bookings <span id="pendingBookingsCount" style="font-weight:400; color:var(--clay-700); margin-left:6px;"></span></span><button type="button" class="btn" id="pendingBookingsConfirmAll" onclick="confirmAllPending()" style="display:none; margin-left:12px; padding:7px 16px; font-size:0.85rem; background:var(--forest-600); color:white;">Confirm all</button></h3>
                         <div style="font-size:0.85rem; color:var(--ink-500);">Confirm or decline incoming requests from brands.</div>
                     </div>
                     <div style="overflow:auto;">
@@ -874,7 +874,7 @@
                     <!-- Pending requests inbox, mirrors the Dashboard inbox so brands' incoming
                          requests (incl. provisional holds) are actionable from the Demos tab too. -->
                     <div id="demosPendingInbox" style="display:none; border:1px solid #eadfd5; background:#fff8f3; border-radius:12px; padding:16px 18px; margin-bottom:22px;">
-                        <h3 class="table-title" style="margin:0 0 12px;">Pending Requests <span id="demosPendingCount" style="font-weight:400; color:var(--clay-700); margin-left:6px;"></span></h3>
+                        <h3 class="table-title" style="margin:0 0 12px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;"><span>Pending Requests <span id="demosPendingCount" style="font-weight:400; color:var(--clay-700); margin-left:6px;"></span></span><button type="button" class="btn" id="demosPendingConfirmAll" onclick="confirmAllPending()" style="display:none; margin-left:auto; padding:7px 16px; font-size:0.85rem; background:var(--forest-600); color:white;">Confirm all</button></h3>
                         <div style="overflow-x:auto;">
                             <table class="data-table" style="margin:0;">
                                 <thead><tr><th>Date</th><th>Time</th><th>Location</th><th>Brand</th><th>Contact</th><th>Product</th><th style="text-align:right;">Actions</th></tr></thead>
@@ -2999,6 +2999,8 @@ END:VEVENT
                 card.style.display = pending.length ? '' : 'none';
                 tbody.innerHTML = rowsHtml;
             });
+            // Confirm all (2026-12-30): one button for the whole inbox, shown when two or more requests wait.
+            ['pendingBookingsConfirmAll','demosPendingConfirmAll'].forEach(id => { const b = document.getElementById(id); if (b) { b.style.display = pending.length >= 2 ? '' : 'none'; b.textContent = `Confirm all ${pending.length}`; } });
             updateTabBadges(pending.length);
         }
 
@@ -3070,6 +3072,41 @@ END:VEVENT
                     DhModal.toast('Could not confirm: ' + e.message, 'error');
                 }
             }
+        }
+
+        // Confirm all (2026-12-30): confirms every request in the inbox, one after another, through the same
+        // server action as the single Confirm button. One question up front; a request the server refuses
+        // (certificate not approved yet, slot taken) stays in the inbox and is named at the end. A payment whose
+        // outcome is unknown stops the run, so nothing else is charged until the store has looked.
+        let _confirmAllBusy = false;
+        async function confirmAllPending() {
+            if (_confirmAllBusy) return;
+            const pending = (window.state.bookings || []).filter(b => b.status === 'pending' || b.status === 'held');
+            if (pending.length < 2) return;
+            const held = pending.filter(b => b.status === 'held').length;
+            const msg = `Each brand will get a confirmation email and a demo will be created for each request.`
+                + (held ? ` ${held} of them ${held === 1 ? 'is a held booking' : 'are held bookings'}: confirming charges the card on hold. A held booking whose certificate of insurance is not approved yet will be skipped.` : '');
+            if (!(await DhModal.confirm({ title: `Confirm all ${pending.length} requests?`, message: msg, ok: `Confirm all ${pending.length}` }))) return;
+            _confirmAllBusy = true;
+            const btns = ['pendingBookingsConfirmAll','demosPendingConfirmAll'].map(id => document.getElementById(id)).filter(Boolean);
+            btns.forEach(b => { b.disabled = true; b.style.opacity = '0.6'; });
+            let done = 0; const failed = []; let stopped = null;
+            for (const b of pending) {
+                btns.forEach(x => { x.textContent = `Confirming ${done + failed.length + 1} of ${pending.length}…`; });
+                document.querySelectorAll(`tr[data-booking-id="${b.id}"]`).forEach(r => { r.style.opacity = '0.5'; });
+                try { await bookingAction(b.id, 'confirm'); done++; }
+                catch (e) {
+                    const label = `${b.brand_name || 'A brand'}, ${b.demo_date || ''}`;
+                    if (e && (e.code === 'payment_outcome_unknown' || e.code === 'capture_succeeded_confirmation_unverified')) { stopped = { label, message: e.message }; break; }
+                    failed.push(`${label}: ${(e && e.message) || 'could not confirm'}`);
+                }
+            }
+            _confirmAllBusy = false;
+            btns.forEach(b => { b.disabled = false; b.style.opacity = ''; });
+            try { await refreshAll(); } catch (_) {}
+            if (stopped) { await DhModal.alert({ title: 'Stopped: one payment needs a look', message: `${done} confirmed. ${stopped.label}: ${stopped.message} The remaining requests were left as they are.` }); return; }
+            if (failed.length) { await DhModal.alert({ title: `${done} confirmed, ${failed.length} not confirmed`, message: failed.join(' | ') }); return; }
+            DhModal.toast(`${done} bookings confirmed`, 'success');
         }
 
         async function declineBooking(id) {
