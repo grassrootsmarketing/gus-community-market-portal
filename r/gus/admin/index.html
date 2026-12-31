@@ -853,22 +853,7 @@
                         </table>
                     </div>
                 </div>
-                <div class="big-cal-card" id="calendarSection">
-                    <div class="big-cal-head">
-                        <div class="big-cal-title">Demo Calendar</div>
-                        <div class="big-cal-nav">
-                            <button onclick="bigCalPrev()" aria-label="Previous month">&lsaquo;</button>
-                            <span class="month-label" id="bigCalMonthLabel"></span>
-                            <button onclick="bigCalNext()" aria-label="Next month">&rsaquo;</button>
-                            <button class="today-btn" onclick="bigCalToday()">Today</button>
-                            <button class="today-btn" id="bigCalCollapseBtn" type="button" onclick="toggleBigCalCollapsed()" aria-expanded="true" aria-controls="bigCalBody">Hide calendar</button>
-                        </div>
-                    </div>
-                    <div id="bigCalBody">
-                    <div class="big-cal-legend" id="bigCalLegend"></div>
-                    <div class="big-cal-grid" id="bigCalGrid"></div>
-                    </div>
-                </div>
+                <!-- Graphs sit BEFORE #calendarSection so the tab controller keeps them on the Dashboard tab. -->
                 <div class="chart-card" id="trendCard">
                     <div style="display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:8px; margin-bottom:4px;">
                         <h3 style="margin-bottom:0;">Demos per month</h3>
@@ -888,6 +873,22 @@
                         <h3 style="margin-bottom:2px;">Most active brands</h3>
                         <div style="font-size:0.8rem; color:var(--ink-700); margin-bottom:12px;">Last 12 months</div>
                         <div class="chart-wrap" id="byBrandWrap" style="position:relative; height:200px;"><canvas id="byBrandChart" role="img" aria-label="Demos by brand over the last 12 months"></canvas></div>
+                    </div>
+                </div>
+                <div class="big-cal-card" id="calendarSection">
+                    <div class="big-cal-head">
+                        <div class="big-cal-title">Demo Calendar</div>
+                        <div class="big-cal-nav">
+                            <button onclick="bigCalPrev()" aria-label="Previous month">&lsaquo;</button>
+                            <span class="month-label" id="bigCalMonthLabel"></span>
+                            <button onclick="bigCalNext()" aria-label="Next month">&rsaquo;</button>
+                            <button class="today-btn" onclick="bigCalToday()">Today</button>
+                            <button class="today-btn" id="bigCalCollapseBtn" type="button" onclick="toggleBigCalCollapsed()" aria-expanded="true" aria-controls="bigCalBody">Hide calendar</button>
+                        </div>
+                    </div>
+                    <div id="bigCalBody">
+                    <div class="big-cal-legend" id="bigCalLegend"></div>
+                    <div class="big-cal-grid" id="bigCalGrid"></div>
                     </div>
                 </div>
                 <div class="table-card" id="demosSection" style="margin-bottom: 32px;">
