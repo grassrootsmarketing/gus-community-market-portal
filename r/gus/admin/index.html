@@ -866,9 +866,26 @@
                     <div class="big-cal-legend" id="bigCalLegend"></div>
                     <div class="big-cal-grid" id="bigCalGrid"></div>
                 </div>
-                <div class="chart-card">
-                    <h3>Demos per month</h3>
-                    <div class="chart-wrap" style="position:relative;"><div id="chartFallback" style="position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; padding:24px; color:var(--ink-500); font-size:0.88rem; line-height:1.5;"><div><div style="font-weight:700; color:var(--forest-800); font-size:0.95rem; margin-bottom:6px;">No demos yet</div><div style="max-width:320px; margin:0 auto;">Your monthly demo count will chart here once brands start booking through your link.</div></div></div><canvas id="demosMonthlyChart" role="img" aria-label="Demos per month over the last 6 months"></canvas></div>
+                <div class="chart-card" id="trendCard">
+                    <div style="display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:8px; margin-bottom:4px;">
+                        <h3 style="margin-bottom:0;">Demos per month</h3>
+                        <div id="trendLegend" style="display:flex; gap:16px; font-size:0.82rem; color:var(--ink-700);"></div>
+                    </div>
+                    <div id="trendSummary" style="display:flex; flex-wrap:wrap; gap:28px; margin:14px 0 16px;"></div>
+                    <div class="chart-wrap" style="position:relative; height:270px;"><div id="chartFallback" style="position:absolute; inset:0; display:none; align-items:center; justify-content:center; text-align:center; padding:24px; color:var(--ink-700); font-size:0.9rem; line-height:1.5;"><div><div style="font-weight:700; color:var(--forest-800); font-size:0.95rem; margin-bottom:6px;">No demos yet</div><div style="max-width:320px; margin:0 auto;">Your monthly demo count will chart here once brands start booking through your link.</div></div></div><canvas id="demosMonthlyChart" role="img" aria-label="Demos per month over the last 12 months, with the same months a year earlier"></canvas></div>
+                    <div id="trendNote" style="font-size:0.8rem; color:var(--ink-700); margin-top:10px;"></div>
+                </div>
+                <div id="breakdownRow" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:24px; margin-bottom:32px;">
+                    <div class="chart-card" style="margin-bottom:0;">
+                        <h3 style="margin-bottom:2px;">Demos by location</h3>
+                        <div style="font-size:0.8rem; color:var(--ink-700); margin-bottom:12px;">Last 12 months</div>
+                        <div class="chart-wrap" id="byVenueWrap" style="position:relative; height:200px;"><canvas id="byVenueChart" role="img" aria-label="Demos by location over the last 12 months"></canvas></div>
+                    </div>
+                    <div class="chart-card" style="margin-bottom:0;">
+                        <h3 style="margin-bottom:2px;">Most active brands</h3>
+                        <div style="font-size:0.8rem; color:var(--ink-700); margin-bottom:12px;">Last 12 months</div>
+                        <div class="chart-wrap" id="byBrandWrap" style="position:relative; height:200px;"><canvas id="byBrandChart" role="img" aria-label="Demos by brand over the last 12 months"></canvas></div>
+                    </div>
                 </div>
                 <div class="table-card" id="demosSection" style="margin-bottom: 32px;">
                     <!-- Pending requests inbox, mirrors the Dashboard inbox so brands' incoming
@@ -2845,7 +2862,10 @@ END:VEVENT
             const banner = document.getElementById('welcomeBanner');
             if (!banner) return;
             const status = _onboardingStepStatus();
-            const stepKeys = ['locations','hours','team','logo','policies','bank','link'];
+            // A store whose demo fees Demohub collects (keeps-all, for example Gus) never needs its own bank,
+            // so the bank row is left out of the list and out of the count.
+            const keepsAllStore = (typeof _isKeepsAll === 'function') && _isKeepsAll();
+            const stepKeys = ['locations','hours','team','logo','policies','bank','link'].filter(k => !(keepsAllStore && k === 'bank'));
             const totalSteps = stepKeys.length;
             let doneCount = 0;
             stepKeys.forEach(k => {
@@ -2878,6 +2898,7 @@ END:VEVENT
             // see a satisfied "not needed" row (not a struck-out task) with a path to connect later.
             const bankLi = banner.querySelector('li[data-step="bank"]');
             if (bankLi) {
+                bankLi.style.display = keepsAllStore ? 'none' : 'flex';
                 const label = bankLi.querySelector('span:nth-child(2)');
                 if (label) {
                     if (status.bankNotNeeded) {
@@ -6789,9 +6810,13 @@ function escapeHtml(s) {
             const ok = (window.state.brandContacts || []).filter(b => getBrandComplianceStatus(b.id).status === 'ok').length;
             const rate = brands > 0 ? Math.round((ok / brands) * 100) : 0;
             const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-            set('statMonthDemos', thisMonth.length);
-            const delta = thisMonth.length - lastMonth.length;
-            set('statMonthDemosDelta', delta === 0 ? 'Same as last month' : (delta > 0 ? ('↑ ' + delta + ' from last month') : ('↓ ' + Math.abs(delta) + ' from last month')));
+            const mc = _monthCounts(), nowK = y * 12 + m;
+            const tN = mc[nowK] || 0, lN = mc[nowK - 1] || 0, yN = mc[nowK - 12] || 0;
+            set('statMonthDemos', tN);
+            const deltaEl = document.getElementById('statMonthDemosDelta');
+            if (deltaEl) deltaEl.innerHTML = (tN || lN || yN)
+                ? ('<div>' + _changeHtml(tN, lN, _monthName(nowK - 1, false)) + '</div>' + (yN ? '<div style="margin-top:2px;">' + _changeHtml(tN, yN, _monthName(nowK - 12, true)) + '</div>' : ''))
+                : 'Share your link to start';
             set('statRevenue', '$' + rev.toFixed(0));
             set('statRevenueSub', lastRev > 0 ? ('Last month: $' + lastRev.toFixed(0)) : '');
             set('statBrands', brands);
@@ -6819,6 +6844,43 @@ function escapeHtml(s) {
             return _chartJsPromise;
         }
 
+        // Demos that count toward the numbers: everything except cancelled or declined ones.
+        function _countableDemos() {
+            return (window.state.demos || []).filter(d => !/^(cancel|declin)/.test(d.status_raw || ''));
+        }
+        // Month index = year * 12 + month (0 based), read straight from the YYYY-MM-DD text so no timezone can shift it.
+        function _demoMonthIndex(d) {
+            const p = String(d.date || '').split('-');
+            if (p.length < 2) return null;
+            const y = parseInt(p[0], 10), m = parseInt(p[1], 10);
+            return (y && m) ? (y * 12 + m - 1) : null;
+        }
+        function _monthCounts() {
+            const map = {};
+            _countableDemos().forEach(d => { const k = _demoMonthIndex(d); if (k !== null) map[k] = (map[k] || 0) + 1; });
+            return map;
+        }
+        function _monthName(k, withYear) {
+            const d = new Date(Math.floor(k / 12), k % 12, 1);
+            return d.toLocaleDateString('en-US', withYear ? { month: 'short', year: 'numeric' } : { month: 'short' });
+        }
+        // Plain words for a change between two counts. prev 0 has no percentage.
+        function _changeText(cur, prev) {
+            if (!prev) return cur ? { arrow: '', text: 'no demos to compare', dir: 0 } : { arrow: '', text: 'none in either', dir: 0 };
+            if (cur === prev) return { arrow: '', text: 'no change', dir: 0 };
+            const pct = Math.round(Math.abs(cur - prev) / prev * 100);
+            return cur > prev ? { arrow: '\u2191', text: pct + '% more', dir: 1 } : { arrow: '\u2193', text: pct + '% fewer', dir: -1 };
+        }
+        function _changeHtml(cur, prev, prevLabel) {
+            const c = _changeText(cur, prev);
+            const color = c.dir > 0 ? 'var(--forest-700)' : (c.dir < 0 ? 'var(--clay-700)' : 'var(--ink-700)');
+            if (!prev) return '<span style="color:var(--ink-700);">' + escapeHtml(prevLabel) + ': ' + c.text + '</span>';
+            return '<span style="color:' + color + '; font-weight:600;">' + (c.arrow ? c.arrow + ' ' : '') + c.text + '</span> <span style="color:var(--ink-700);">than ' + escapeHtml(prevLabel) + ' (' + prev + ')</span>';
+        }
+
+        const TREND_GREEN = '#2e7d43', TREND_GOLD = '#c0802a';
+        let byVenueChart = null, byBrandChart = null;
+
         function renderMonthlyChart() {
             const canvas = document.getElementById('demosMonthlyChart');
             if (!canvas) return;
@@ -6827,69 +6889,111 @@ function escapeHtml(s) {
             if (!window.Chart) {
                 ensureChartJs().then(renderMonthlyChart).catch(() => {
                     const wrap = canvas.closest('.chart-wrap');
-                    if (wrap) wrap.innerHTML = '<div style="display:flex; align-items:center; justify-content:center; height:100%; min-height:180px; padding:24px; text-align:center; color: var(--ink-500); font-size:0.85rem; line-height:1.5; font-style:italic;">Chart unavailable. Check your network connection.</div>';
+                    if (wrap) wrap.innerHTML = '<div style="display:flex; align-items:center; justify-content:center; height:100%; min-height:180px; padding:24px; text-align:center; color: var(--ink-700); font-size:0.85rem; line-height:1.5;">Chart unavailable. Check your network connection.</div>';
                 });
                 return;
             }
             const now = new Date();
-            const months = [];
-            for (let i = 5; i >= 0; i--) {
-                const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-                months.push({ y: d.getFullYear(), m: d.getMonth(), label: d.toLocaleDateString('en-US',{month:'short'}) });
+            const nowK = now.getFullYear() * 12 + now.getMonth();
+            const counts = _monthCounts();
+            const keys = []; for (let i = 11; i >= 0; i--) keys.push(nowK - i);
+            const cur = keys.map(k => counts[k] || 0);
+            // The first month this store has any demo. A year-earlier point is drawn only from that month on,
+            // so months before the store started show nothing instead of a misleading zero.
+            const allKeys = Object.keys(counts).map(Number);
+            const firstK = allKeys.length ? Math.min.apply(null, allKeys) : nowK;
+            const prior = keys.map(k => (k - 12 >= firstK) ? (counts[k - 12] || 0) : null);
+            const hasCur = cur.some(c => c > 0), hasPrior = prior.some(c => c > 0);
+            if (window.Chart && Chart.defaults && Chart.defaults.font) Chart.defaults.font.family = "'Hanken Grotesk', system-ui, sans-serif";
+            const fallback = document.getElementById('chartFallback');
+            const breakdown = document.getElementById('breakdownRow');
+            const summary = document.getElementById('trendSummary');
+            const legend = document.getElementById('trendLegend');
+            const note = document.getElementById('trendNote');
+            if (demosChart) { demosChart.destroy(); demosChart = null; }
+            if (!hasCur && !hasPrior) {
+                if (fallback) fallback.style.display = 'flex';
+                canvas.style.display = 'none';
+                if (breakdown) breakdown.style.display = 'none';
+                if (summary) summary.innerHTML = '';
+                if (legend) legend.innerHTML = '';
+                if (note) note.textContent = '';
+                return;
             }
-            let counts = months.map(M => (window.state.demos || []).filter(d => { const dt = new Date(d.date + 'T00:00:00'); return dt.getMonth() === M.m && dt.getFullYear() === M.y; }).length);
-            const allZero = counts.every(c => c === 0);
-            // Add a friendly overlay when there's no real data yet
-            const wrap = canvas.closest('.chart-wrap');
-            if (wrap) {
-                let overlay = wrap.querySelector('.chart-empty-overlay');
-                if (allZero) {
-                    if (!overlay) {
-                        overlay = document.createElement('div');
-                        overlay.className = 'chart-empty-overlay';
-                        overlay.style.cssText = 'position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); text-align:center; pointer-events:none; z-index:2; padding:18px 24px; background:rgba(255,255,255,0.92); border-radius:12px; border:1px dashed var(--sand-200); max-width:80%;';
-                        overlay.innerHTML = '<div style="font-weight:700; color:var(--forest-800); font-size:0.95rem; margin-bottom:4px;">No demos yet</div><div style="font-size:0.82rem; color:var(--ink-500); line-height:1.45;">Your monthly demo count will chart here once brands start booking. The tinted bar shows where this month\'s data will land.</div>';
-                        wrap.appendChild(overlay);
-                    }
-                } else if (overlay) {
-                    overlay.remove();
-                }
-                // Hide the always-visible fallback when we have real data
-                const fallback = document.getElementById('chartFallback');
-                if (fallback) fallback.style.display = allZero ? 'none' : 'none';
-                // Actually: only hide when we actually rendered (both cases). Keep visible if truly empty AND overlay didn't render.
-                if (fallback && !allZero) fallback.style.display = 'none';
-            }
-            if (allZero) {
-              counts = counts.map((c, i) => i === months.length - 1 ? 1 : 0);
-            }
-            if (demosChart) demosChart.destroy();
-            const barColors = allZero ? months.map((_, i) => i === months.length - 1 ? 'rgba(237,104,47,0.55)' : 'rgba(58,113,66,0.15)') : '#3a7142';
+            if (fallback) fallback.style.display = 'none';
+            canvas.style.display = '';
+            if (breakdown) breakdown.style.display = 'grid';
+
+            // Headline figures: this month, month over month, year over year, and the 12 month total.
+            const thisN = cur[11], lastN = cur[10], yearAgoN = prior[11] || 0;
+            const total12 = cur.reduce((a, b) => a + b, 0), totalPrior12 = (firstK <= nowK - 23) ? prior.reduce((a, b) => a + (b || 0), 0) : 0;
+            const fig = (label, big, sub) => '<div><div style="font-size:0.78rem; color:var(--ink-700); margin-bottom:2px;">' + label + '</div><div style="font-size:1.5rem; font-weight:600; color:var(--forest-800); line-height:1.2;">' + big + '</div><div style="font-size:0.82rem; margin-top:2px;">' + sub + '</div></div>';
+            const vs = (prev, label) => '<span style="color:var(--ink-700);">' + (prev ? ('compared with ' + prev + ' in ' + escapeHtml(label)) : ('no demos in ' + escapeHtml(label) + ' to compare')) + '</span>';
+            if (summary) summary.innerHTML =
+                fig(_monthName(nowK, true), thisN, '<span style="color:var(--ink-700);">demos on the calendar</span>') +
+                fig('Month over month', (_changeText(thisN, lastN).arrow || '') + ' ' + (lastN ? Math.round(Math.abs(thisN - lastN) / lastN * 100) + '%' : 'n/a'), vs(lastN, _monthName(nowK - 1, false))) +
+                fig('Year over year', (_changeText(thisN, yearAgoN).arrow || '') + ' ' + (yearAgoN ? Math.round(Math.abs(thisN - yearAgoN) / yearAgoN * 100) + '%' : 'n/a'), vs(yearAgoN, _monthName(nowK - 12, true))) +
+                fig('Last 12 months', total12, totalPrior12 ? _changeHtml(total12, totalPrior12, 'the 12 months before') : '<span style="color:var(--ink-700);">demos in total</span>');
+            const sw = (c, line) => '<span style="display:inline-flex; align-items:center; gap:6px;"><span style="display:inline-block; width:' + (line ? 18 : 11) + 'px; height:' + (line ? 3 : 11) + 'px; border-radius:2px; background:' + c + ';"></span>';
+            if (legend) legend.innerHTML = hasPrior ? (sw(TREND_GREEN, false) + 'This period</span>' + sw(TREND_GOLD, true) + 'Same month a year earlier</span>') : '';
+            if (note) note.textContent = hasPrior ? 'The current month counts every demo on the calendar for the month, including ones still to come.' : 'Year over year numbers appear once this store has demos from a year ago. The current month counts every demo on the calendar for the month, including ones still to come.';
+
+            const datasets = [{ type: 'bar', label: 'Demos', data: cur, backgroundColor: TREND_GREEN, borderRadius: { topLeft: 4, topRight: 4 }, maxBarThickness: 34, order: 2 }];
+            if (hasPrior) datasets.push({ type: 'line', label: 'A year earlier', data: prior, borderColor: TREND_GOLD, backgroundColor: '#ffffff', borderWidth: 2, pointRadius: 4, pointBorderWidth: 2, pointBackgroundColor: '#ffffff', pointBorderColor: TREND_GOLD, tension: 0.25, spanGaps: false, order: 1 });
             demosChart = new Chart(canvas, {
-                type: 'bar',
-                data: { labels: months.map(M => M.label), datasets: [{ label: 'Demos', data: counts, backgroundColor: barColors, borderRadius: 6 }] },
+                data: { labels: keys.map(k => (k % 12 === 0 || k === keys[0]) ? _monthName(k, true) : _monthName(k, false)), datasets },
                 options: {
                     responsive: true, maintainAspectRatio: false,
+                    interaction: { mode: 'index', intersect: false },
                     plugins: {
                         legend: { display: false },
-                        tooltip: { callbacks: { label: (ctx) => allZero && ctx.dataIndex === months.length - 1 ? 'Example · 1 demo' : ctx.parsed.y + ' demos' } }
+                        tooltip: { callbacks: {
+                            title: (items) => _monthName(keys[items[0].dataIndex], true),
+                            label: (ctx) => ctx.dataset.type === 'line' ? (ctx.parsed.y === null ? '' : 'A year earlier: ' + ctx.parsed.y) : (ctx.parsed.y + (ctx.parsed.y === 1 ? ' demo' : ' demos')),
+                            afterBody: (items) => {
+                                const i = items[0].dataIndex, k = keys[i], c = cur[i];
+                                const prevM = counts[k - 1] || 0, prevY = counts[k - 12] || 0;
+                                const line = (name, prev, label) => { const t = _changeText(c, prev); return name + ': ' + (prev ? ((t.arrow ? t.arrow + ' ' : '') + t.text + ' than ' + label + ' (' + prev + ')') : 'no demos in ' + label + ' to compare'); };
+                                return [line('Month over month', prevM, _monthName(k - 1, false)), line('Year over year', prevY, _monthName(k - 12, true))];
+                            }
+                        } }
                     },
-                    scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+                    scales: {
+                        x: { grid: { display: false }, ticks: { color: '#3a3a36' } },
+                        y: { beginAtZero: true, ticks: { precision: 0, color: '#3a3a36' }, grid: { color: '#f2ede6' }, border: { display: false } }
+                    }
                 }
             });
-            const chartCard = canvas.closest('.chart-card');
-            if (chartCard) {
-                let note = chartCard.querySelector('.chart-sample-note');
-                if (allZero && !note) {
-                    note = document.createElement('div');
-                    note.className = 'chart-sample-note';
-                    note.style.cssText = 'font-size:0.78rem; color:var(--ink-500); margin-top:8px; font-style:italic;';
-                    note.textContent = 'Example data: your real demos will populate this chart as bookings come in.';
-                    chartCard.appendChild(note);
-                } else if (!allZero && note) {
-                    note.remove();
-                }
-            }
+            renderBreakdownCharts(nowK);
+        }
+
+        // Two ranked lists for the last 12 months: demos by location and by brand.
+        function renderBreakdownCharts(nowK) {
+            const recent = _countableDemos().filter(d => { const k = _demoMonthIndex(d); return k !== null && k > nowK - 12 && k <= nowK; });
+            const venueName = Object.fromEntries((window.state.venues || []).map(v => [v.id, v.name]));
+            const tally = (keyFn) => { const m = {}; recent.forEach(d => { const k = keyFn(d) || 'Unknown'; m[k] = (m[k] || 0) + 1; }); return Object.entries(m).sort((a, b) => b[1] - a[1]); };
+            const draw = (canvasId, wrapId, rows, existing) => {
+                const canvas = document.getElementById(canvasId), wrap = document.getElementById(wrapId);
+                if (existing) existing.destroy();
+                if (!canvas || !wrap) return null;
+                let top = rows.slice(0, 7);
+                if (rows.length > 7) top = rows.slice(0, 6).concat([['All others (' + (rows.length - 6) + ')', rows.slice(6).reduce((a, r) => a + r[1], 0)]]);
+                wrap.style.height = Math.max(120, top.length * 34 + 30) + 'px';
+                return new Chart(canvas, {
+                    type: 'bar',
+                    data: { labels: top.map(r => r[0].length > 26 ? r[0].slice(0, 25) + '\u2026' : r[0]), datasets: [{ data: top.map(r => r[1]), backgroundColor: TREND_GREEN, borderRadius: { topRight: 4, bottomRight: 4 }, maxBarThickness: 20 }] },
+                    options: {
+                        indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+                        plugins: { legend: { display: false }, tooltip: { callbacks: { title: (items) => top[items[0].dataIndex][0], label: (ctx) => ctx.parsed.x + (ctx.parsed.x === 1 ? ' demo' : ' demos') } } },
+                        scales: {
+                            x: { beginAtZero: true, ticks: { precision: 0, color: '#3a3a36' }, grid: { color: '#f2ede6' }, border: { display: false } },
+                            y: { grid: { display: false }, ticks: { color: '#1c1c1a' } }
+                        }
+                    }
+                });
+            };
+            byVenueChart = draw('byVenueChart', 'byVenueWrap', tally(d => venueName[d.venue_id]), byVenueChart);
+            byBrandChart = draw('byBrandChart', 'byBrandWrap', tally(d => (d.company || '').trim()), byBrandChart);
         }
 
         // ===== Compliance CRUD =====
@@ -7950,7 +8054,7 @@ function escapeHtml(s) {
           { selector: '#welcomeBanner', title: "Welcome to your admin.", body: "This is where you run your store's demos. Brands book demos through your link and everything flows from here automatically.", placement: 'bottom', skipIfHidden: true },
           { selector: '.stats-grid', title: "Your numbers, at a glance.", body: "Demos this month, revenue, active brands, and compliance rate. These update as bookings come in.", placement: 'bottom' },
           { selector: '.big-cal-card', title: "Your demo calendar.", body: "Every confirmed demo shows here. We've put an example on today so you can see what it'll look like once brands start booking.", placement: 'top' },
-          { selector: '.chart-card', title: "Trend chart.", body: "See your demo volume over the last 6 months. Fills in as you get bookings.", placement: 'top' },
+          { selector: '.chart-card', title: "Trend chart.", body: "See your demo volume over the last 12 months, month over month and year over year. Fills in as you get bookings.", placement: 'top' },
           { selector: '.header-nav', title: "Preview the public side.", body: "Click 'Preview booking page' anytime to see what brands see. Share that link with your brand partners to start filling your calendar.", placement: 'bottom' },
           { selector: '#payoutsCard', title: "Set up your bank next.", body: "Head to Settings → Bank & payouts and connect your bank via Stripe. This is how your store gets paid for demos. Stripe sends your money to your bank on your Stripe payout schedule. Do this now so you're ready when your first booking comes in.", placement: 'top', scrollIntoView: true, skipIfHidden: true },
         ];
