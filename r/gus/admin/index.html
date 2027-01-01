@@ -313,6 +313,15 @@
         /* minmax(0, 1fr): a long brand name can never widen its column (plain 1fr lets min-content win, which made the
            phone grid uneven and wider than the screen, 2026-10-25). Cells and tiles clip instead of pushing. */
         .big-cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; width: 100%; }
+        .big-cal-grid.year-mode { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+        .big-cal-month { background: white; border: 1px solid rgba(15,44,23,0.14); border-radius: var(--radius-sm); padding: 16px; min-height: 104px; text-align: left; font-family: inherit; cursor: pointer; display: flex; flex-direction: column; gap: 6px; transition: all 0.15s; min-width: 0; }
+        .big-cal-month:hover { border-color: var(--forest-500); box-shadow: var(--shadow-sm); }
+        .big-cal-month.current { border: 2px solid var(--forest-500); background: var(--forest-50); }
+        .big-cal-month-name { font-weight: 600; color: var(--forest-800); font-size: 0.95rem; }
+        .big-cal-month-count { font-size: 1.5rem; font-weight: 600; color: var(--forest-800); line-height: 1; }
+        .big-cal-month-sub { font-size: 0.78rem; color: var(--bark-500); }
+        .big-cal-month.none .big-cal-month-count { color: var(--bark-500); }
+        @media (max-width: 720px) { .big-cal-grid.year-mode { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
         .big-cal-dow { font-size: 0.72rem; font-weight: 700; color: var(--bark-500); text-align: center; padding: 8px 4px; text-transform: uppercase; letter-spacing: 0.06em; }
         .big-cal-cell { background: white; border: 1px solid rgba(15,44,23,0.08); border-radius: var(--radius-sm); padding: 8px; min-height: 100px; font-size: 0.85rem; position: relative; display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
         .big-cal-cell.empty { background: transparent; }
@@ -883,6 +892,7 @@
                             <span class="month-label" id="bigCalMonthLabel"></span>
                             <button onclick="bigCalNext()" aria-label="Next month">&rsaquo;</button>
                             <button class="today-btn" onclick="bigCalToday()">Today</button>
+                            <button class="today-btn" id="bigCalViewBtn" type="button" onclick="toggleBigCalView()">Year view</button>
                             <button class="today-btn" id="bigCalCollapseBtn" type="button" onclick="toggleBigCalCollapsed()" aria-expanded="true" aria-controls="bigCalBody">Hide calendar</button>
                         </div>
                     </div>
@@ -7157,8 +7167,13 @@ function escapeHtml(s) {
             const idx = VENUE_COLOR_ORDER.indexOf(name);
             return (idx >= 0 ? idx : 0) % PALETTE_SIZE;
         }
-        function bigCalPrev() { bigCalDate = new Date(bigCalDate.getFullYear(), bigCalDate.getMonth() - 1, 1); renderBigCalendar(); }
-        function bigCalNext() { bigCalDate = new Date(bigCalDate.getFullYear(), bigCalDate.getMonth() + 1, 1); renderBigCalendar(); }
+        // Year view (2026-12-31): twelve month tiles with a demo count each; the arrows step a whole year.
+        let bigCalView = 'month';
+        function _bigCalStep(n) { return bigCalView === 'year' ? new Date(bigCalDate.getFullYear() + n, bigCalDate.getMonth(), 1) : new Date(bigCalDate.getFullYear(), bigCalDate.getMonth() + n, 1); }
+        function bigCalPrev() { bigCalDate = _bigCalStep(-1); renderBigCalendar(); }
+        function bigCalNext() { bigCalDate = _bigCalStep(1); renderBigCalendar(); }
+        function toggleBigCalView() { bigCalView = (bigCalView === 'year') ? 'month' : 'year'; renderBigCalendar(); }
+        function bigCalOpenMonth(m) { bigCalDate = new Date(bigCalDate.getFullYear(), m, 1); bigCalView = 'month'; renderBigCalendar(); }
         function bigCalToday() { bigCalDate = new Date(); renderBigCalendar(); }
         function renderBigLegend() {
             const lg = document.getElementById('bigCalLegend');
@@ -7409,6 +7424,33 @@ function escapeHtml(s) {
             renderBigLegend();
             const y = bigCalDate.getFullYear(), m = bigCalDate.getMonth();
             const monthNames = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+            const yearMode = (bigCalView === 'year');
+            grid.classList.toggle('year-mode', yearMode);
+            const viewBtn = document.getElementById('bigCalViewBtn');
+            if (viewBtn) viewBtn.textContent = yearMode ? 'Month view' : 'Year view';
+            document.querySelectorAll('.big-cal-nav button[aria-label]').forEach(b => {
+                const prev = /^Previous/.test(b.getAttribute('aria-label'));
+                b.setAttribute('aria-label', (prev ? 'Previous ' : 'Next ') + (yearMode ? 'year' : 'month'));
+            });
+            if (yearMode) {
+                label.textContent = String(y);
+                const counts = new Array(12).fill(0);
+                calendarLiveDemos(window.state.demos || []).forEach(d => {
+                    const p = String(d.date || '').split('-');
+                    if (Number(p[0]) === y && Number(p[1]) >= 1 && Number(p[1]) <= 12) counts[Number(p[1]) - 1]++;
+                });
+                const now = new Date();
+                let yh = '';
+                for (let i = 0; i < 12; i++) {
+                    const cur = (y === now.getFullYear() && i === now.getMonth());
+                    yh += '<button type="button" class="big-cal-month' + (cur ? ' current' : '') + (counts[i] ? '' : ' none') + '" onclick="bigCalOpenMonth(' + i + ')" aria-label="Open ' + monthNames[i] + ' ' + y + '">'
+                        + '<span class="big-cal-month-name">' + monthNames[i] + '</span>'
+                        + '<span class="big-cal-month-count">' + counts[i] + '</span>'
+                        + '<span class="big-cal-month-sub">' + (counts[i] === 1 ? 'demo' : 'demos') + '</span></button>';
+                }
+                grid.innerHTML = yh;
+                return;
+            }
             label.textContent = monthNames[m] + ' ' + y;
             const first = new Date(y, m, 1);
             const last = new Date(y, m + 1, 0);
