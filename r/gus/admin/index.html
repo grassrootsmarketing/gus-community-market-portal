@@ -866,8 +866,16 @@
                 <div class="chart-card" id="trendCard">
                     <div style="display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:8px; margin-bottom:4px;">
                         <h3 style="margin-bottom:0;">Demos per month</h3>
-                        <div id="trendLegend" style="display:flex; gap:16px; font-size:0.82rem; color:var(--ink-700);"></div>
+                        <div class="big-cal-nav" id="trendNav">
+                            <button type="button" id="trendBackYear" onclick="trendStep(-12)" aria-label="Back one year" title="Back one year">&laquo;</button>
+                            <button type="button" id="trendBackMonth" onclick="trendStep(-1)" aria-label="Back one month" title="Back one month">&lsaquo;</button>
+                            <span class="month-label" id="trendRange" style="min-width:170px;"></span>
+                            <button type="button" id="trendFwdMonth" onclick="trendStep(1)" aria-label="Forward one month" title="Forward one month">&rsaquo;</button>
+                            <button type="button" id="trendFwdYear" onclick="trendStep(12)" aria-label="Forward one year" title="Forward one year">&raquo;</button>
+                            <button type="button" class="today-btn" id="trendLatest" onclick="trendStep(0)">This month</button>
+                        </div>
                     </div>
+                    <div id="trendLegend" style="display:flex; gap:16px; font-size:0.82rem; color:var(--ink-700);"></div>
                     <div id="trendSummary" style="display:flex; flex-wrap:wrap; gap:28px; margin:14px 0 16px;"></div>
                     <div class="chart-wrap" style="position:relative; height:270px;"><div id="chartFallback" style="position:absolute; inset:0; display:none; align-items:center; justify-content:center; text-align:center; padding:24px; color:var(--ink-700); font-size:0.9rem; line-height:1.5;"><div><div style="font-weight:700; color:var(--forest-800); font-size:0.95rem; margin-bottom:6px;">No demos yet</div><div style="max-width:320px; margin:0 auto;">Your monthly demo count will chart here once brands start booking through your link.</div></div></div><canvas id="demosMonthlyChart" role="img" aria-label="Demos per month over the last 12 months, with the same months a year earlier"></canvas></div>
                     <div id="trendNote" style="font-size:0.8rem; color:var(--ink-700); margin-top:10px;"></div>
@@ -875,12 +883,12 @@
                 <div id="breakdownRow" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:24px; margin-bottom:32px;">
                     <div class="chart-card" style="margin-bottom:0;">
                         <h3 style="margin-bottom:2px;">Demos by location</h3>
-                        <div style="font-size:0.8rem; color:var(--ink-700); margin-bottom:12px;">Last 12 months</div>
+                        <div class="trend-range-label" style="font-size:0.8rem; color:var(--ink-700); margin-bottom:12px;">Last 12 months</div>
                         <div class="chart-wrap" id="byVenueWrap" style="position:relative; height:200px;"><canvas id="byVenueChart" role="img" aria-label="Demos by location over the last 12 months"></canvas></div>
                     </div>
                     <div class="chart-card" style="margin-bottom:0;">
                         <h3 style="margin-bottom:2px;">Most active brands</h3>
-                        <div style="font-size:0.8rem; color:var(--ink-700); margin-bottom:12px;">Last 12 months</div>
+                        <div class="trend-range-label" style="font-size:0.8rem; color:var(--ink-700); margin-bottom:12px;">Last 12 months</div>
                         <div class="chart-wrap" id="byBrandWrap" style="position:relative; height:200px;"><canvas id="byBrandChart" role="img" aria-label="Demos by brand over the last 12 months"></canvas></div>
                     </div>
                 </div>
@@ -6912,12 +6920,30 @@ function escapeHtml(s) {
         const TREND_GREEN = '#2e7d43', TREND_GOLD = '#c0802a';
         let byVenueChart = null, byBrandChart = null;
 
+        // The graphs can be stepped back and forward (2026-12-31): trendOffset is how many months the
+        // last bar sits from the real current month. 0 means the window ends on this month.
+        let trendOffset = 0;
+        function trendStep(n) { trendOffset = (n === 0) ? 0 : trendOffset + n; renderMonthlyChart(); }
         function renderMonthlyChart() {
             const canvas = document.getElementById('demosMonthlyChart');
             if (!canvas) return;
             const now = new Date();
-            const nowK = now.getFullYear() * 12 + now.getMonth();
+            const realK = now.getFullYear() * 12 + now.getMonth();
             const counts = _monthCounts();
+            const _ks = Object.keys(counts).map(Number);
+            const minK = _ks.length ? Math.min(realK, Math.min.apply(null, _ks)) : realK;
+            const maxK = _ks.length ? Math.max(realK, Math.max.apply(null, _ks)) : realK;
+            trendOffset = Math.max(minK - realK, Math.min(maxK - realK, trendOffset));
+            const nowK = realK + trendOffset;
+            const atNow = (trendOffset === 0);
+            const rangeEl = document.getElementById('trendRange');
+            if (rangeEl) rangeEl.textContent = _monthName(nowK - 11, true) + ' to ' + _monthName(nowK, true);
+            const setDis = (id, off) => { const b = document.getElementById(id); if (b) { b.disabled = off; b.style.opacity = off ? '0.4' : ''; b.style.cursor = off ? 'default' : ''; } };
+            setDis('trendBackYear', nowK <= minK); setDis('trendBackMonth', nowK <= minK);
+            setDis('trendFwdYear', nowK >= maxK); setDis('trendFwdMonth', nowK >= maxK);
+            setDis('trendLatest', atNow);
+            const navEl = document.getElementById('trendNav'); if (navEl) navEl.style.display = _ks.length ? '' : 'none';
+            document.querySelectorAll('.trend-range-label').forEach(el => { el.textContent = atNow ? 'Last 12 months' : ('12 months to ' + _monthName(nowK, true)); });
             const keys = []; for (let i = 11; i >= 0; i--) keys.push(nowK - i);
             const cur = keys.map(k => counts[k] || 0);
             // The first month this store has any demo. A year-earlier point is drawn only from that month on,
@@ -6933,7 +6959,7 @@ function escapeHtml(s) {
             const legend = document.getElementById('trendLegend');
             const note = document.getElementById('trendNote');
             if (demosChart) { demosChart.destroy(); demosChart = null; }
-            if (!hasCur && !hasPrior) {
+            if (!_ks.length) {
                 if (fallback) fallback.style.display = 'flex';
                 canvas.style.display = 'none';
                 if (breakdown) breakdown.style.display = 'none';
@@ -6961,13 +6987,14 @@ function escapeHtml(s) {
             const fig = (label, big, sub) => '<div><div style="font-size:0.78rem; color:var(--ink-700); margin-bottom:2px;">' + label + '</div><div style="font-size:1.5rem; font-weight:600; color:var(--forest-800); line-height:1.2;">' + big + '</div><div style="font-size:0.82rem; margin-top:2px;">' + sub + '</div></div>';
             const vs = (prev, label) => '<span style="color:var(--ink-700);">' + (prev ? ('compared with ' + prev + ' in ' + escapeHtml(label)) : ('no demos in ' + escapeHtml(label) + ' to compare')) + '</span>';
             if (summary) summary.innerHTML =
-                fig(_monthName(nowK, true), thisN, '<span style="color:var(--ink-700);">demos on the calendar</span>') +
+                fig(_monthName(nowK, true), thisN, '<span style="color:var(--ink-700);">' + (nowK >= realK ? 'demos on the calendar' : 'demos') + '</span>') +
                 fig('Month over month', (_changeText(thisN, lastN).arrow || '') + ' ' + (lastN ? Math.round(Math.abs(thisN - lastN) / lastN * 100) + '%' : 'n/a'), vs(lastN, _monthName(nowK - 1, false))) +
                 fig('Year over year', (_changeText(thisN, yearAgoN).arrow || '') + ' ' + (yearAgoN ? Math.round(Math.abs(thisN - yearAgoN) / yearAgoN * 100) + '%' : 'n/a'), vs(yearAgoN, _monthName(nowK - 12, true))) +
-                fig('Last 12 months', total12, totalPrior12 ? _changeHtml(total12, totalPrior12, 'the 12 months before') : '<span style="color:var(--ink-700);">demos in total</span>');
+                fig(atNow ? 'Last 12 months' : '12 months to ' + _monthName(nowK, false), total12, totalPrior12 ? _changeHtml(total12, totalPrior12, 'the 12 months before') : '<span style="color:var(--ink-700);">demos in total</span>');
             const sw = (c, line) => '<span style="display:inline-flex; align-items:center; gap:6px;"><span style="display:inline-block; width:' + (line ? 18 : 11) + 'px; height:' + (line ? 3 : 11) + 'px; border-radius:2px; background:' + c + ';"></span>';
             if (legend) legend.innerHTML = hasPrior ? (sw(TREND_GREEN, false) + 'This period</span>' + sw(TREND_GOLD, true) + 'Same month a year earlier</span>') : '';
-            if (note) note.textContent = hasPrior ? 'The current month counts every demo on the calendar for the month, including ones still to come.' : 'Year over year numbers appear once this store has demos from a year ago. The current month counts every demo on the calendar for the month, including ones still to come.';
+            const curNote = (nowK >= realK) ? 'The current month counts every demo on the calendar for the month, including ones still to come.' : '';
+            if (note) note.textContent = hasPrior ? curNote : ('Year over year numbers appear once this store has demos from a year ago. ' + curNote);
 
             const datasets = [{ type: 'bar', label: 'Demos', data: cur, backgroundColor: TREND_GREEN, borderRadius: { topLeft: 4, topRight: 4 }, maxBarThickness: 34, order: 2 }];
             if (hasPrior) datasets.push({ type: 'line', label: 'A year earlier', data: prior, borderColor: TREND_GOLD, backgroundColor: '#ffffff', borderWidth: 2, pointRadius: 4, pointBorderWidth: 2, pointBackgroundColor: '#ffffff', pointBorderColor: TREND_GOLD, tension: 0.25, spanGaps: false, order: 1 });
@@ -7428,7 +7455,7 @@ function escapeHtml(s) {
             grid.classList.toggle('year-mode', yearMode);
             const viewBtn = document.getElementById('bigCalViewBtn');
             if (viewBtn) viewBtn.textContent = yearMode ? 'Month view' : 'Year view';
-            document.querySelectorAll('.big-cal-nav button[aria-label]').forEach(b => {
+            document.querySelectorAll('#calendarSection .big-cal-nav button[aria-label]').forEach(b => {
                 const prev = /^Previous/.test(b.getAttribute('aria-label'));
                 b.setAttribute('aria-label', (prev ? 'Previous ' : 'Next ') + (yearMode ? 'year' : 'month'));
             });
